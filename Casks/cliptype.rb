@@ -12,13 +12,13 @@ cask "cliptype" do
     strategy :github_latest
   end
 
-  depends_on macos: ">= :big_sur"
+  depends_on :macos
 
   app "ClipType.app"
 
   postflight_steps do
     run "/usr/bin/xattr",
-        args: ["-dr", "com.apple.quarantine", "{{appdir}}/ClipType.app"],
+        args:         ["-dr", "com.apple.quarantine", "{{appdir}}/ClipType.app"],
         must_succeed: false
   end
 
