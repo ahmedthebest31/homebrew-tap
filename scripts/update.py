@@ -48,15 +48,6 @@ PACKAGES = [
             ("universal", "ClipType-macOS-universal.zip", None),
         ],
     },
-    {
-        "name": "naqlink",
-        "repo": "ahmedthebest31/naqlink",
-        "file": ROOT / "Casks" / "naqlink.rb",
-        "assets": [
-            ("arm", "naqlink-mac-apple-silicon.zip", "naqlink-mac-apple-silicon.zip"),
-            ("intel", "naqlink-mac-intel.zip", "naqlink-mac-intel.zip"),
-        ],
-    },
 ]
 
 
