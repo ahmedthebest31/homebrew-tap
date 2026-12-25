@@ -2,6 +2,9 @@
 
 Formulae and casks for my macOS apps, so they install and update with Homebrew.
 
+My Windows builds are on winget, and this tap is the Homebrew side for macOS. Same
+idea in both places: install from a terminal, update with one command.
+
 ## Install
 
 ```sh
