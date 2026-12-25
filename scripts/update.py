@@ -6,6 +6,11 @@ hashes the bytes that actually came back, and rewrites the version and the
 checksums in place. It writes nothing when they already match, so a day with no
 release produces no commit.
 
+The cask keeps its version in a `version` stanza. The formula has no stanza: a
+formula that declares a version and also carries it in the URL is rejected by
+`brew audit`, so the version lives in the release URL and is read back from
+there.
+
 A checksum is never copied from a `.sha256` file or from the release API: the
 file is downloaded and hashed here. Where the API also publishes a digest, the
 two are compared and a mismatch stops the run.
@@ -92,13 +97,36 @@ def latest_release(repo: str) -> dict:
     return release
 
 
+STANZA_VERSION = re.compile(r'(?m)^\s*version\s+"([^"]*)"')
+URL_VERSION = re.compile(r"/releases/download/v([^/]+)/")
+
+
+def current_version(text: str) -> str | None:
+    """The version the file carries now, from its stanza or from its release URL."""
+    stanza = STANZA_VERSION.search(text)
+    if stanza:
+        return stanza.group(1)
+    url = URL_VERSION.search(text)
+    if url:
+        return url.group(1)
+    return None
+
+
 def replace_version(text: str, version: str) -> str:
-    return re.sub(
-        r'(?m)^(\s*version\s+")[^"]*(")',
-        lambda match: match.group(1) + version + match.group(2),
-        text,
-        count=1,
-    )
+    """Rewrite the version where this file keeps it, and in any release URL."""
+    old = current_version(text)
+    if old is None:
+        fail("no version stanza and no release URL to read the version from")
+    if STANZA_VERSION.search(text):
+        text = re.sub(
+            r'(?m)^(\s*version\s+")[^"]*(")',
+            lambda match: match.group(1) + version + match.group(2),
+            text,
+            count=1,
+        )
+    if old != version:
+        text = text.replace(f"v{old}", f"v{version}")
+    return text
 
 
 def replace_checksums(text: str, digests: dict, markers: dict) -> str:
@@ -160,8 +188,8 @@ def main() -> int:
         after = replace_checksums(before, digests, markers)
         after = replace_version(after, version)
 
-        old_version = re.search(r'(?m)^\s*version\s+"([^"]*)"', before)
-        version_changed = old_version is None or old_version.group(1) != version
+        old_version = current_version(before)
+        version_changed = old_version is None or old_version != version
 
         if after != before:
             if DRY_RUN:
