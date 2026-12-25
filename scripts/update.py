@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Refresh the formula and the cask from the latest upstream releases.
+"""Refresh the formula and the casks from the latest upstream releases.
 
-For each package this reads the latest release, downloads the macOS asset,
+For each package this reads the latest release, downloads every macOS asset,
 hashes the bytes that actually came back, and rewrites the version and the
-checksum in place. It writes nothing when they already match, so a day with no
+checksums in place. It writes nothing when they already match, so a day with no
 release produces no commit.
 
-The checksum is never copied from a `.sha256` file or from the release API: the
+A checksum is never copied from a `.sha256` file or from the release API: the
 file is downloaded and hashed here. Where the API also publishes a digest, the
 two are compared and a mismatch stops the run.
 """
@@ -28,6 +28,8 @@ ROOT = Path(__file__).resolve().parent.parent
 MESSAGE_FILE = Path(os.environ.get("COMMIT_MESSAGE_FILE", "/tmp/commit-message.txt"))
 DRY_RUN = "--dry-run" in sys.argv
 
+# Each asset is (architecture, file name, the text that marks its url line).
+# The marker is how the checksum below a url is matched to the right download.
 PACKAGES = [
     {
         "name": "purelink",
@@ -44,6 +46,15 @@ PACKAGES = [
         "file": ROOT / "Casks" / "cliptype.rb",
         "assets": [
             ("universal", "ClipType-macOS-universal.zip", None),
+        ],
+    },
+    {
+        "name": "naqlink",
+        "repo": "ahmedthebest31/naqlink",
+        "file": ROOT / "Casks" / "naqlink.rb",
+        "assets": [
+            ("arm", "naqlink-mac-apple-silicon.zip", "naqlink-mac-apple-silicon.zip"),
+            ("intel", "naqlink-mac-intel.zip", "naqlink-mac-intel.zip"),
         ],
     },
 ]
@@ -72,7 +83,7 @@ def sha256_of(url: str) -> str:
     digest = hashlib.sha256()
     size = 0
     try:
-        with urllib.request.urlopen(request, timeout=600) as response:
+        with urllib.request.urlopen(request, timeout=900) as response:
             for chunk in iter(lambda: response.read(1 << 20), b""):
                 digest.update(chunk)
                 size += len(chunk)
@@ -91,24 +102,35 @@ def latest_release(repo: str) -> dict:
 
 
 def replace_version(text: str, version: str) -> str:
-    return re.sub(r'(?m)^(\s*version\s+")[^"]*(")', lambda m: m.group(1) + version + m.group(2), text, count=1)
+    return re.sub(
+        r'(?m)^(\s*version\s+")[^"]*(")',
+        lambda match: match.group(1) + version + match.group(2),
+        text,
+        count=1,
+    )
 
 
-def replace_formula_checksums(text: str, digests: dict, arch_markers: dict) -> str:
-    """Replace each sha256 with the digest for the architecture of the url above it."""
-    lines = text.splitlines(keepends=True)
+def replace_checksums(text: str, digests: dict, markers: dict) -> str:
+    """Replace each sha256 with the digest belonging to the url above it."""
     out = []
     pending = None
     replaced = set()
-    for line in lines:
-        for arch, marker in arch_markers.items():
+    for line in text.splitlines(keepends=True):
+        for arch, marker in markers.items():
             if marker and marker in line:
                 pending = arch
         if re.match(r'\s*sha256\s+"', line):
-            arch = pending or ("universal" if len(digests) == 1 else None)
+            arch = pending
+            if arch is None and len(digests) == 1:
+                arch = next(iter(digests))
             if arch is None or arch not in digests:
                 fail("a sha256 line has no url above it, so its architecture is unknown")
-            line = re.sub(r'(sha256\s+")[0-9a-f]{64}(")', lambda m: m.group(1) + digests[arch] + m.group(2), line, count=1)
+            line = re.sub(
+                r'(sha256\s+")[0-9a-f]{64}(")',
+                lambda match: match.group(1) + digests[arch] + match.group(2),
+                line,
+                count=1,
+            )
             replaced.add(arch)
             pending = None
         out.append(line)
@@ -116,13 +138,6 @@ def replace_formula_checksums(text: str, digests: dict, arch_markers: dict) -> s
     if missing:
         fail(f"these architectures were never written into the file: {sorted(missing)}")
     return "".join(out)
-
-
-def replace_cask_checksum(text: str, digest: str) -> str:
-    new_text, count = re.subn(r'(sha256\s+")[0-9a-f]{64}(")', lambda m: m.group(1) + digest + m.group(2), text, count=1)
-    if count != 1:
-        fail("the cask has no single sha256 line to update")
-    return new_text
 
 
 def main() -> int:
@@ -144,19 +159,15 @@ def main() -> int:
             digest = sha256_of(asset["browser_download_url"])
             published = asset.get("digest")
             if published and published != f"sha256:{digest}":
-                fail(f"{name}: downloaded bytes hash to {digest} but the release says {published}")
+                fail(f"{name}: the downloaded bytes hash to {digest} but the release says {published}")
             digests[arch] = digest
             print(f"{package['name']} {version} {arch}: {digest}")
 
         path = package["file"]
         before = path.read_text()
-        if package["name"] == "purelink":
-            arch_markers = {arch: marker for arch, _template, marker in package["assets"]}
-            after = replace_formula_checksums(before, digests, arch_markers)
-            after = replace_version(after, version)
-        else:
-            after = replace_cask_checksum(before, digests["universal"])
-            after = replace_version(after, version)
+        markers = {arch: marker for arch, _template, marker in package["assets"]}
+        after = replace_checksums(before, digests, markers)
+        after = replace_version(after, version)
 
         old_version = re.search(r'(?m)^\s*version\s+"([^"]*)"', before)
         version_changed = old_version is None or old_version.group(1) != version
